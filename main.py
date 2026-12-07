@@ -1,22 +1,19 @@
-symtab={}
-locctr=[]
-obj=[]
+import re
+from Yassin import *
 
-label=[]
-instruction=[]
-operand=[]
+symtab = {}        # name -> {"addr","defined","refs":[{"addr","format","code"}]}
+littab = {}        # text -> {"hex","length","addr","placed","refs":[...]}
+locctr = []
 
-#T record
-items=[]
-#list of errors
-errors=[]
-#H record
-prog=[]
+label = []
+instruction = []
+operand = []
+prefix = []        # "", "+" or "&"
+stmts = []         # original text of each statement (for the trace)
+linenos = []       # line number in the source file
+prog = {}          # name, start, length, first_exec, entry
 
-f1 = {
-    "FIX": "C4", "FLOAT": "C0", "HIO": "F4",
-    "NORM": "C8", "SIO": "F0", "TIO": "F8",
-}
+f1 = {"FIX": "C4", "FLOAT": "C0", "NORM": "C8"}      # SIO, HIO, TIO are not in this project
 f2 = {
     "ADDR": "90", "CLEAR": "B4", "COMPR": "A0", "DIVR": "9C",
     "MULR": "98", "RMO": "AC", "SHIFTL": "A4", "SHIFTR": "A8",
@@ -33,222 +30,346 @@ f3 = {
     "STT": "84", "STX": "10", "SUB": "1C", "SUBF": "5C", "TD": "E0",
     "TIX": "2C", "WD": "DC",
 }
-f5 = {
-    "ADDK": "F8", "SUBK": "F9"
-}
-registers = {
-    "A": "0", "X": "1", "L": "2", "B": "3",
-    "S": "4", "T": "5", "F": "6",
-}
+f5 = {"ADDK": "F8", "SUBK": "F9"}
+registers = {"A": "0", "X": "1", "L": "2", "B": "3", "S": "4", "T": "5", "F": "6"}
+directives = ("START", "END", "LTORG", "RESW", "RESB", "WORD", "BYTE")
 
-def openfile(file):
-    with open(file,"r") as file:
-        for line in file:
-            l=line.split()
+TOKEN = re.compile(r"(?:[^\s']|'[^']*')+")      # keeps C'A B' in one piece
+NUMBER = re.compile(r"-?\d+")
+SYMBOL = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 
+
+def openfile(path):
+    with open(path) as fh:
+        for n, raw in enumerate(fh, 1):
+            line = raw.rstrip()
+            if not line.strip() or line.lstrip().startswith("."):
+                continue                                  # blank or comment line
+            toks = TOKEN.findall(line)
+            for k, t in enumerate(toks):                  # a '.' token starts a comment
+                if t.startswith("."):
+                    toks = toks[:k]
+                    break
             if line[0].isspace():
-                label.append("")
-                instruction.append(l[0])
-                operand.append(l[1] if len(l) > 1 else "")
+                lab = ""
             else:
-                label.append(l[0])
-                instruction.append(l[1])
-                operand.append(l[2] if len(l)>2 else "")
+                lab, toks = toks[0], toks[1:]
+            op = toks[0] if toks else ""
+            pre = ""
+            if op[:1] in ("+", "&"):
+                pre, op = op[0], op[1:]
+            label.append(lab)
+            prefix.append(pre)
+            instruction.append(op.upper())
+            operand.append(toks[1] if len(toks) > 1 else "")
+            stmts.append(line)
+            linenos.append(n)
 
-#f5
-def check_constant(value):
-    if value < 0 or value > 255:
-        raise ValueError("format 5: constant must be 0..255")
 
-#f5
-def check_register(value):
-    if value not in registers or value=="F":
-        raise ValueError("format 5: invalid register")
+# ---------- literals ----------
+def literal_hex(text):
+    if not re.fullmatch(r"=[CX]'.*'", text):
+        raise ValueError("bad operand")
+    body = text[3:-1]
+    if text[1] == "C":
+        if body == "":
+            raise ValueError("bad operand")
+        return "".join(f"{ord(c):02X}" for c in body)
+    try:
+        int(body, 16)
+    except ValueError:
+        raise ValueError("bad operand")
+    if len(body) % 2:
+        raise ValueError("odd number of hex digits in X'...'")
+    return body.upper()
+
+def new_literal(text):
+    h = literal_hex(text)
+    return {"hex": h, "length": len(h) // 2, "addr": None, "placed": False, "refs": []}
+
+def place_pool(count, line_no):
+    """Place every unplaced literal at `count`. Returns (pool size, pool bytes as text)."""
+    start, shown, placed = count, "", []
+    for text, e in littab.items():
+        if not e["placed"]:
+            e["addr"], e["placed"] = count, True
+            add_item(count, e["hex"])                     # pool bytes: mask 000
+            shown += e["hex"]
+            count += e["length"]
+            placed.append((text, e))
+    if placed:
+        close_record()
+        for text, e in placed:                            # pool order, then reference order
+            for ref in e["refs"]:
+                code, mask = make_correction(ref, e["addr"])
+                if code is None:
+                    report_errors(line_no, f"cannot correct reference to {text} at {ref['addr']:06X}")
+                else:
+                    add_correction(ref["addr"], code, mask)
+            e["refs"] = []
+    return count - start, shown
+
+
+# ---------- formats 3, 4, 6 ----------
+def assemble_mem(inst, pre, opd, count):
+    """Returns (objcode, mask, kind, value, fmt). Raises ValueError(message) on errors."""
+    fmt = 4 if pre == "+" else 6 if pre == "&" else 3
+    opcode = int(f3[inst], 16)
+    op = opd.strip()
+    if inst == "RSUB" and op == "":
+        return {3: "4F0000", 4: "4F100000", 6: "4C0000"}[fmt], '000', "none", None, fmt
+    n, i, x = 1, 1, 0
+    if fmt == 6:
+        if op.startswith("#"):
+            raise ValueError("# (immediate) not allowed in format 6")
+        if op.startswith("@"):
+            raise ValueError("@ (indirect) not allowed in format 6")
+        if op.endswith(",X"):
+            raise ValueError(",X (indexed) not allowed in format 6")
+    if op.startswith("#"):
+        n, op = 0, op[1:]
+    elif op.startswith("@"):
+        i, op = 0, op[1:]
+    if op.endswith(",X"):
+        x, op = 1, op[:-2].strip()
+    if op == "":
+        raise ValueError("bad operand")
+
+    if NUMBER.fullmatch(op):
+        kind, val = "const", int(op)
+    elif op.startswith("="):
+        e = littab.get(op)
+        if e is None:
+            literal_hex(op)                               # validates the literal text
+            kind, val = "forward_lit", op
+        elif e["placed"]:
+            kind, val = "final", e["addr"]
+        else:
+            kind, val = "forward_lit", op
+    elif SYMBOL.fullmatch(op):
+        s = symtab.get(op)
+        if s and s["defined"]:
+            kind, val = "final", s["addr"]
+        else:
+            kind, val = "forward_sym", op
+    else:
+        raise ValueError("bad operand")
+
+    dummy = kind.startswith("forward")
+    mask = '000'
+    if fmt == 3:
+        p = 1
+        if kind == "const":
+            disp, p = val, 0
+        elif dummy:
+            disp = 0
+        else:
+            disp = val - (count + 3)
+        if disp < -2048 or disp > 2047:
+            raise ValueError("format 3 displacement out of range")
+        code = f"{opcode + n*2 + i:02X}{x*8 + p*2:X}{disp & 0xFFF:03X}"
+    elif fmt == 4:
+        a = 0 if dummy else val
+        if a < 0 or a > 0xFFFFF:
+            raise ValueError("format 4 address out of range")
+        code = f"{opcode + n*2 + i:02X}{x*8 + 1:X}{a:05X}"
+        if kind == "final":
+            mask = mask_for(4, True)
+    else:
+        a = 0 if dummy else val
+        if a < 0 or a > 0xFFFF:
+            raise ValueError("format 6 address above FFFF")
+        code = f"{opcode:02X}{a:04X}"
+        if kind == "final":
+            mask = mask_for(6, True)
+    return code, mask, kind, val, fmt
+
+def add_ref(kind, val, ref):
+    if kind == "forward_sym":
+        symtab.setdefault(val, {"addr": 0, "defined": False, "refs": []})["refs"].append(ref)
+    else:
+        if val not in littab:
+            littab[val] = new_literal(val)
+        littab[val]["refs"].append(ref)
+
 
 def one_pass():
-    count=int(operand[0],16)
-    prog["start"]=count
+    count = int(operand[0], 16)
+    prog["start"] = count
 
     for i, inst in enumerate(instruction):
-        objcode=""
-        kind="NONE"
-        size=0
-        bad=False
-        pending=""
+        pre, opd, line_no = prefix[i], operand[i], linenos[i]
+        objcode, mask, shown = "", '000', None
+        size = 0
+        bad = False
         locctr.append(count)
 
-        #define the label before assembling the line
-        if label[i]!="" and inst!="START":
-            name=label[i]
+        # define the label before assembling the line
+        if label[i] != "" and inst != "START":
+            name = label[i]
             if name in symtab and symtab[name]["defined"]:
-                errors.append((i+1,"duplicate label "+name))
-                bad=True
+                report_errors(line_no, "duplicate label " + name)
+                bad = True
             elif name in symtab:
-                symtab[name]["addr"]=count
-                symtab[name]["defined"]=True
-                #Phase 2: write the correction records for symtab[name]["refs"] here
+                symtab[name]["addr"] = count
+                symtab[name]["defined"] = True
+                apply_corrections(name, symtab, line_no)
             else:
-                symtab[name]={"addr":count,"defined":True,"refs":[]}
+                symtab[name] = {"addr": count, "defined": True, "refs": []}
 
-        #START and END
-        if inst=="START":
-            prog["name"]=label[i]
-        elif inst=="END":
-            prog["length"]=count-prog["start"]
+        if pre and (inst in directives or inst in f1 or inst in f2 or inst in f5):
+            report_errors(line_no, f"wrong prefix {pre} on {inst}")
+            bad = True
+
+        if inst in f1 or inst in f2 or inst in f3 or inst in f5:
+            prog.setdefault("first_exec", count)
+
+        # START and END
+        if inst == "START":
+            prog["name"] = label[i]
+
+        elif inst == "END":
+            pool_size, shown = place_pool(count, line_no)
+            count += pool_size
+            prog["length"] = count - prog["start"]
+            o = opd.strip()
+            if o:
+                s = symtab.get(o)
+                if s and s["defined"]:
+                    prog["entry"] = s["addr"]
+                else:
+                    prog["entry"] = prog["start"]
+            else:
+                prog["entry"] = prog.get("first_exec", prog["start"])
             for name in symtab:
                 if not symtab[name]["defined"]:
-                    errors.append((i+1,"undefined symbol "+name))
+                    report_errors(line_no, "undefined symbol " + name)
+            if o and o not in symtab:
+                report_errors(line_no, "undefined symbol " + o)
 
-        #format 1
+        elif inst == "LTORG":
+            size, shown = place_pool(count, line_no)
+
+        # format 1
         elif inst in f1:
-            objcode=f1[inst]
-            size=1
+            objcode = f1[inst]
+            size = 1
 
-        #format 2
+        # format 2
         elif inst in f2:
-            size=2
+            size = 2
             try:
-                parts=operand[i].split(",")
-                a=parts[0].strip()
-                if len(parts)==2:
-                    b=parts[1].strip()
-                else:
-                    b="0"
-                if a in registers:
-                    a=int(registers[a],16)
-                else:
-                    a=int(a)
-                if b in registers:
-                    b=int(registers[b],16)
-                else:
-                    b=int(b)
-                if inst=="SHIFTL" or inst=="SHIFTR":
-                    b=b-1
-                if a<0 or a>15 or b<0 or b>15:
+                parts = opd.split(",")
+                a = parts[0].strip()
+                b = parts[1].strip() if len(parts) == 2 else "0"
+                a = int(registers[a], 16) if a in registers else int(a)
+                b = int(registers[b], 16) if b in registers else int(b)
+                if inst in ("SHIFTL", "SHIFTR"):
+                    b = b - 1
+                if a < 0 or a > 15 or b < 0 or b > 15:
                     raise ValueError("value must fit in one hex digit")
-                objcode=f2[inst]+f"{a:01X}"+f"{b:01X}"
+                objcode = f2[inst] + f"{a:01X}" + f"{b:01X}"
             except ValueError as e:
-                errors.append((i+1,"bad operand ("+str(e)+")"))
+                report_errors(line_no, "bad operand (" + str(e) + ")")
 
-        #format 5
+        # format 5
         elif inst in f5:
-            size=3
+            size = 3
             try:
-                parts=operand[i].split(",")
-                if len(parts)!=2:
+                parts = opd.split(",")
+                if len(parts) != 2:
                     raise ValueError("bad operand")
-                a=parts[0].strip()
-                b=int(parts[1].strip())
-                if a not in ["A","X","L","B","S","T"]:
+                a = parts[0].strip()
+                b = int(parts[1].strip())
+                if a not in ["A", "X", "L", "B", "S", "T"]:
                     raise ValueError("format 5: invalid register")
-                if b<0 or b>255:
+                if b < 0 or b > 255:
                     raise ValueError("format 5: constant must be 0..255")
-                objcode=f5[inst]+registers[a]+"0"+f"{b:02X}"
+                objcode = f5[inst] + registers[a] + "0" + f"{b:02X}"
             except ValueError as e:
-                errors.append((i+1,str(e)))
+                report_errors(line_no, str(e))
 
-        #format 3 (PC-relative)
+        # formats 3, 4 (+) and 6 (&)
         elif inst in f3:
-            size=3
+            size = 4 if pre == "+" else 3
             try:
-                if inst=="RSUB":
-                    objcode=f"{int(f3[inst],16)+3:02X}"+"0000"
-                else:
-                    op=operand[i].strip()
-                    n=1
-                    ibit=1
-                    x=0
-                    p=1
-                    if op.startswith("#"):
-                        n=0
-                        op=op[1:]
-                    elif op.startswith("@"):
-                        ibit=0
-                        op=op[1:]
-                    if op.endswith(",X"):
-                        x=1
-                        op=op[:-2].strip()
-                    if op=="":
-                        raise ValueError("bad operand")
-
-                    if op.lstrip("-").isdigit():
-                        #immediate number, no PC-relative
-                        disp=int(op)
-                        p=0
-                    elif op in symtab and symtab[op]["defined"]:
-                        disp=symtab[op]["addr"]-(count+3)
-                    else:
-                        #forward reference: dummy zeros + remember it
-                        if op not in symtab:
-                            symtab[op]={"addr":0,"defined":False,"refs":[]}
-                        pending=op
-                        disp=0
-                        kind="DUMMY"
-
-                    if disp<-2048 or disp>2047:
-                        raise ValueError("displacement out of range")
-
-                    firstbyte=int(f3[inst],16)+n*2+ibit
-                    xbpe=x*8+p*2
-                    objcode=f"{firstbyte:02X}"+f"{xbpe:X}"+f"{disp & 0xFFF:03X}"
-
-                    if pending!="":
-                        symtab[pending]["refs"].append({"addr":count,"format":3,"code":objcode})
+                objcode, mask, kind, val, fmt = assemble_mem(inst, pre, opd, count)
+                if kind.startswith("forward") and not bad:
+                    add_ref(kind, val, {"addr": count, "format": fmt, "code": objcode})
             except ValueError as e:
-                errors.append((i+1,str(e)))
-                kind="NONE"
+                report_errors(line_no, str(e))
 
-        #RESW / RESB
-        elif inst=="RESW":
+        # RESW / RESB
+        elif inst == "RESW":
             try:
-                size=3*int(operand[i])
+                size = 3 * int(opd)
             except ValueError:
-                errors.append((i+1,"bad operand"))
-        elif inst=="RESB":
+                report_errors(line_no, "bad operand")
+        elif inst == "RESB":
             try:
-                size=int(operand[i])
+                size = int(opd)
             except ValueError:
-                errors.append((i+1,"bad operand"))
+                report_errors(line_no, "bad operand")
 
-        #WORD (decimal constant)
-        elif inst=="WORD":
-            size=3
-            try:
-                objcode=f"{int(operand[i]) & 0xFFFFFF:06X}"
-            except ValueError:
-                #Phase 2: WORD with a label operand goes here
-                errors.append((i+1,"bad operand"))
-
-        #BYTE (odd X digits accepted: a leading 0 is added)
-        elif inst=="BYTE":
-            try:
-                op=operand[i].strip()
-                text=op[2:-1]
-                if op[0]=="C":
-                    size=len(text)
-                    for ch in text:
-                        objcode+=f"{ord(ch):02X}"
-                elif op[0]=="X":
-                    int(text,16)
-                    if len(text)%2==1:
-                        text="0"+text
-                    size=len(text)//2
-                    objcode=text.upper()
+        # WORD (decimal constant or label)
+        elif inst == "WORD":
+            size = 3
+            o = opd.strip()
+            if NUMBER.fullmatch(o):
+                objcode = f"{int(o) & 0xFFFFFF:06X}"
+            elif SYMBOL.fullmatch(o):
+                s = symtab.get(o)
+                if s and s["defined"]:
+                    objcode, mask = f"{s['addr']:06X}", mask_for('WORD', True)
                 else:
+                    objcode = "000000"
+                    if not bad:
+                        add_ref("forward_sym", o, {"addr": count, "format": "WORD", "code": objcode})
+            else:
+                report_errors(line_no, "bad operand")
+
+        # BYTE
+        elif inst == "BYTE":
+            o = opd.strip()
+            try:
+                if len(o) < 3 or o[0] not in "CX" or o[1] != "'" or o[-1] != "'":
                     raise ValueError("bad operand")
-            except (ValueError,IndexError):
-                objcode=""
-                errors.append((i+1,"bad operand"))
+                text = o[2:-1]
+                if o[0] == "C":
+                    if text == "":
+                        raise ValueError("bad operand")
+                    size = len(text)
+                    objcode = "".join(f"{ord(ch):02X}" for ch in text)
+                else:
+                    int(text, 16)
+                    size = (len(text) + 1) // 2
+                    if len(text) % 2:
+                        raise ValueError("odd number of hex digits in X'...'")
+                    objcode = text.upper()
+            except ValueError as e:
+                msg = str(e)
+                if not msg.startswith(("bad operand", "odd number")):
+                    msg = "bad operand"
+                report_errors(line_no, msg)
+                objcode = ""
 
         else:
-            #size is unknown, so LOCCTR does not move
-            errors.append((i+1,"unknown instruction "+inst))
+            # size is unknown, so LOCCTR does not move
+            report_errors(line_no, "unknown instruction " + (pre + inst))
 
         if bad:
-            objcode=""
-        items.append({"addr":locctr[i],"hex":objcode,"kind":kind})
-        count+=size
+            objcode, mask = "", '000'
+        after_line(line_no, locctr[i], stmts[i], inst, opd, objcode, symtab, prog, littab, mask, shown)
+        count += size
+        if inst == "END":
+            break
 
-    for ln, msg in errors:
-        print(f"line {ln}: ERROR: {msg}")
-            
+
+if __name__ == "__main__":
+    import sys
+    src = sys.argv[1] if len(sys.argv) > 1 else "TESTFW.txt"
+    openfile(src)
+    one_pass()
+    write_outputs(prog, "TESTFW_student_obj.txt", "TESTFW_student_trace.txt")
+    print("Done: wrote TESTFW_student_obj.txt and TESTFW_student_trace.txt")
+    

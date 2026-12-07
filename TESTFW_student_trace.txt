@@ -1,0 +1,275 @@
+
+  1  000000  TESTFW  START   0              
+      SYMTAB:
+        (empty)
+      LITTAB:
+        (empty)
+      RECORDS:
+        HTESTFW000000000000
+
+  2  000000  MSG     BYTE    C'OK'          4F4B
+      SYMTAB:
+        MSG     000000  defined    pending: -
+      LITTAB:
+        (empty)
+      RECORDS:
+        HTESTFW000000000000
+        T000000020004F4B   <-- OPEN
+
+  3  000002  RESULT  RESW    1              
+      SYMTAB:
+        MSG     000000  defined    pending: -
+        RESULT  000002  defined    pending: -
+      LITTAB:
+        (empty)
+      RECORDS:
+        HTESTFW000000000000
+        T000000020004F4B
+
+  4  000005  PTR     WORD    RESULT         000002
+      SYMTAB:
+        MSG     000000  defined    pending: -
+        RESULT  000002  defined    pending: -
+        PTR     000005  defined    pending: -
+      LITTAB:
+        (empty)
+      RECORDS:
+        HTESTFW000000000000
+        T000000020004F4B
+        T0000050303F000002
+
+  5  000008  FIRST   LDA     #5             010005
+      SYMTAB:
+        MSG     000000  defined    pending: -
+        RESULT  000002  defined    pending: -
+        PTR     000005  defined    pending: -
+        FIRST   000008  defined    pending: -
+      LITTAB:
+        (empty)
+      RECORDS:
+        HTESTFW000000000000
+        T000000020004F4B
+        T0000050303F000002
+        T00000803000010005   <-- OPEN
+
+  6  00000B          +STA    RESULT         0F100002
+      SYMTAB:
+        MSG     000000  defined    pending: -
+        RESULT  000002  defined    pending: -
+        PTR     000005  defined    pending: -
+        FIRST   000008  defined    pending: -
+      LITTAB:
+        (empty)
+      RECORDS:
+        HTESTFW000000000000
+        T000000020004F4B
+        T0000050303F000002
+        T0000080701F0100050F100002
+
+  7  00000F          &LDA    RESULT         000002
+      SYMTAB:
+        MSG     000000  defined    pending: -
+        RESULT  000002  defined    pending: -
+        PTR     000005  defined    pending: -
+        FIRST   000008  defined    pending: -
+      LITTAB:
+        (empty)
+      RECORDS:
+        HTESTFW000000000000
+        T000000020004F4B
+        T0000050303F000002
+        T0000080701F0100050F100002
+        T00000F0300F000002
+
+  8  000012          &STA    DONE           0C0000
+      SYMTAB:
+        MSG     000000  defined    pending: -
+        RESULT  000002  defined    pending: -
+        PTR     000005  defined    pending: -
+        FIRST   000008  defined    pending: -
+        DONE    ------  UNDEFINED  pending: 000012
+      LITTAB:
+        (empty)
+      RECORDS:
+        HTESTFW000000000000
+        T000000020004F4B
+        T0000050303F000002
+        T0000080701F0100050F100002
+        T00000F0300F000002
+        T000012030000C0000   <-- OPEN
+
+  9  000015          ADD     =X'01'         1B2000
+      SYMTAB:
+        MSG     000000  defined    pending: -
+        RESULT  000002  defined    pending: -
+        PTR     000005  defined    pending: -
+        FIRST   000008  defined    pending: -
+        DONE    ------  UNDEFINED  pending: 000012
+      LITTAB:
+        =X'01'    len 1  ------  not placed pending: 000015
+      RECORDS:
+        HTESTFW000000000000
+        T000000020004F4B
+        T0000050303F000002
+        T0000080701F0100050F100002
+        T00000F0300F000002
+        T000012060000C00001B2000   <-- OPEN
+
+ 10  000018          JEQ     DONE           332000
+      SYMTAB:
+        MSG     000000  defined    pending: -
+        RESULT  000002  defined    pending: -
+        PTR     000005  defined    pending: -
+        FIRST   000008  defined    pending: -
+        DONE    ------  UNDEFINED  pending: 000012,000018
+      LITTAB:
+        =X'01'    len 1  ------  not placed pending: 000015
+      RECORDS:
+        HTESTFW000000000000
+        T000000020004F4B
+        T0000050303F000002
+        T0000080701F0100050F100002
+        T00000F0300F000002
+        T000012090000C00001B2000332000   <-- OPEN
+
+ 11  00001B  PTR2    WORD    DONE           000000
+      SYMTAB:
+        MSG     000000  defined    pending: -
+        RESULT  000002  defined    pending: -
+        PTR     000005  defined    pending: -
+        FIRST   000008  defined    pending: -
+        DONE    ------  UNDEFINED  pending: 000012,000018,00001B
+        PTR2    00001B  defined    pending: -
+      LITTAB:
+        =X'01'    len 1  ------  not placed pending: 000015
+      RECORDS:
+        HTESTFW000000000000
+        T000000020004F4B
+        T0000050303F000002
+        T0000080701F0100050F100002
+        T00000F0300F000002
+        T0000120C0000C00001B2000332000000000   <-- OPEN
+
+ 12  00001E          FLOAT                  C0
+      SYMTAB:
+        MSG     000000  defined    pending: -
+        RESULT  000002  defined    pending: -
+        PTR     000005  defined    pending: -
+        FIRST   000008  defined    pending: -
+        DONE    ------  UNDEFINED  pending: 000012,000018,00001B
+        PTR2    00001B  defined    pending: -
+      LITTAB:
+        =X'01'    len 1  ------  not placed pending: 000015
+      RECORDS:
+        HTESTFW000000000000
+        T000000020004F4B
+        T0000050303F000002
+        T0000080701F0100050F100002
+        T00000F0300F000002
+        T0000120D0000C00001B2000332000000000C0   <-- OPEN
+
+ 13  00001F          CLEAR   X              B410
+      SYMTAB:
+        MSG     000000  defined    pending: -
+        RESULT  000002  defined    pending: -
+        PTR     000005  defined    pending: -
+        FIRST   000008  defined    pending: -
+        DONE    ------  UNDEFINED  pending: 000012,000018,00001B
+        PTR2    00001B  defined    pending: -
+      LITTAB:
+        =X'01'    len 1  ------  not placed pending: 000015
+      RECORDS:
+        HTESTFW000000000000
+        T000000020004F4B
+        T0000050303F000002
+        T0000080701F0100050F100002
+        T00000F0300F000002
+        T0000120F0000C00001B2000332000000000C0B410   <-- OPEN
+
+ 14  000021          ADDK    X,5            F81005
+      SYMTAB:
+        MSG     000000  defined    pending: -
+        RESULT  000002  defined    pending: -
+        PTR     000005  defined    pending: -
+        FIRST   000008  defined    pending: -
+        DONE    ------  UNDEFINED  pending: 000012,000018,00001B
+        PTR2    00001B  defined    pending: -
+      LITTAB:
+        =X'01'    len 1  ------  not placed pending: 000015
+      RECORDS:
+        HTESTFW000000000000
+        T000000020004F4B
+        T0000050303F000002
+        T0000080701F0100050F100002
+        T00000F0300F000002
+        T000012120000C00001B2000332000000000C0B410F81005   <-- OPEN
+
+ 15  000024  DONE    RSUB                   4F0000
+      SYMTAB:
+        MSG     000000  defined    pending: -
+        RESULT  000002  defined    pending: -
+        PTR     000005  defined    pending: -
+        FIRST   000008  defined    pending: -
+        DONE    000024  defined    pending: -
+        PTR2    00001B  defined    pending: -
+      LITTAB:
+        =X'01'    len 1  ------  not placed pending: 000015
+      RECORDS:
+        HTESTFW000000000000
+        T000000020004F4B
+        T0000050303F000002
+        T0000080701F0100050F100002
+        T00000F0300F000002
+        T000012120000C00001B2000332000000000C0B410F81005
+        T0000120300F0C0024
+        T00001803000332009
+        T00001B0303F000024
+        T000024030004F0000   <-- OPEN
+
+ 16  000027          LTORG                  01
+      SYMTAB:
+        MSG     000000  defined    pending: -
+        RESULT  000002  defined    pending: -
+        PTR     000005  defined    pending: -
+        FIRST   000008  defined    pending: -
+        DONE    000024  defined    pending: -
+        PTR2    00001B  defined    pending: -
+      LITTAB:
+        =X'01'    len 1  000027  placed     pending: -
+      RECORDS:
+        HTESTFW000000000000
+        T000000020004F4B
+        T0000050303F000002
+        T0000080701F0100050F100002
+        T00000F0300F000002
+        T000012120000C00001B2000332000000000C0B410F81005
+        T0000120300F0C0024
+        T00001803000332009
+        T00001B0303F000024
+        T000024040004F000001
+        T000015030001B200F
+
+ 17  000028          END     FIRST          
+      SYMTAB:
+        MSG     000000  defined    pending: -
+        RESULT  000002  defined    pending: -
+        PTR     000005  defined    pending: -
+        FIRST   000008  defined    pending: -
+        DONE    000024  defined    pending: -
+        PTR2    00001B  defined    pending: -
+      LITTAB:
+        =X'01'    len 1  000027  placed     pending: -
+      RECORDS:
+        HTESTFW000000000028
+        T000000020004F4B
+        T0000050303F000002
+        T0000080701F0100050F100002
+        T00000F0300F000002
+        T000012120000C00001B2000332000000000C0B410F81005
+        T0000120300F0C0024
+        T00001803000332009
+        T00001B0303F000024
+        T000024040004F000001
+        T000015030001B200F
+        E000008
+
