@@ -174,7 +174,9 @@ def write_outputs(prog, obj_path, trace_path, rearrangement_report=()):
     with open(obj_path, "w") as f:
         f.write("\n".join(object_lines(prog)) + "\n")
     with open(trace_path, "w") as f:
-        f.write("\n".join(list(rearrangement_report) + [""] + trace) + "\n")
+        if rearrangement_report:
+            f.write("REARRANGEMENT REPORT:\n" + "\n".join(rearrangement_report) + "\n\n")
+        f.write("\n".join(trace) + "\n")
         if errors:
             f.write("ERRORS:\n" + "\n".join(errors) + "\n")
 
