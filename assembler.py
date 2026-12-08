@@ -13,6 +13,7 @@ directives=["START","END","LTORG","RESW","RESB","WORD","BYTE"]
 
 import re
 import Yassin as w          # Member C: records, cutting rules, masks, trace
+from parser import instruction_size, parse_line
 
 label=[];instruction=[];operand=[];prefix=[]     # prefix: "", "+" or "&"
 stmts=[];linenos=[]          # original statement text and its line number in the file
@@ -28,6 +29,13 @@ masks={"F4_ADDR":w.mask_for(4,True),"F6_ADDR":w.mask_for(6,True),"WORD_ADDR":w.m
 TOKEN=re.compile(r"(?:[^\s']|'[^']*')+")      # keeps C'A B' in one piece
 
 def openfile(path):
+    global label, instruction, operand, prefix, stmts, linenos, locctr, prog
+    global symtab, littab
+    label=[]; instruction=[]; operand=[]; prefix=[]
+    stmts=[]; linenos=[]; locctr=[]; prog={}
+    symtab={}
+    littab={}
+    w.reset_output_state()
     with open(path) as fh:
         for n, raw in enumerate(fh, 1):
             line=raw.rstrip()
@@ -113,11 +121,12 @@ def finish_program(end_count, o, line_no):
         prog["entry"]=symtab[o]["addr"]
     else:
         prog["entry"]=prog["start"]
-        if o not in symtab:
-            w.report_errors(line_no,"undefined symbol "+o)
-    for name in symtab:
-        if not symtab[name]["defined"]:
-            w.report_errors(line_no,"undefined symbol "+name)
+    undefined = [name for name, entry in symtab.items() if not entry["defined"]]
+    if o and (o not in symtab or not symtab[o]["defined"]):
+        if o not in undefined:
+            undefined.append(o)
+    for name in undefined:
+        w.report_errors(line_no,"undefined symbol "+name)
 
 
 # ---------------- encoders (each raises ValueError on a bad line) ----------------
@@ -184,7 +193,7 @@ def classify(op, n, ibit):
                 if ch not in "0123456789ABCDEFabcdef":
                     raise ValueError("bad operand")
             if len(body)%2==1:
-                body="0"+body
+                raise ValueError("odd number of hex digits in X literal")
             lithex=body.upper()
         if op in littab and littab[op]["placed"]:
             return "final",littab[op]["addr"],"",lithex
@@ -263,7 +272,7 @@ def encode_word(opd, count, bad):
     return "000000","DUMMY"
 
 def encode_byte(opd):
-    #returns (object code, size); odd X digits get a leading 0
+    #returns (object code, size); X constants require complete bytes
     if len(opd)<4 or opd[1]!="'" or opd[-1]!="'":
         raise ValueError("bad operand")
     text=opd[2:-1]
@@ -273,16 +282,39 @@ def encode_byte(opd):
             objcode+=f"{ord(ch):02X}"
         return objcode,len(text)
     if opd[0]=="X":
-        int(text,16)
+        if not text or any(ch not in "0123456789ABCDEFabcdef" for ch in text):
+            raise ValueError("bad operand")
         if len(text)%2==1:
-            text="0"+text
+            raise ValueError("odd number of hex digits in X literal")
         return text.upper(),len(text)//2
     raise ValueError("bad operand")
 
 
 # ---------------- the one pass ----------------
 def one_pass():
-    count=int(operand[0],16)
+    if not instruction:
+        w.report_errors(1, "empty source")
+        prog["start"]=0
+        prog["length"]=0
+        prog["entry"]=0
+        prog["name"]=""
+        return
+    if instruction[0]!="START" or operand[0]=="":
+        w.report_errors(linenos[0],"missing START directive")
+        prog["start"]=0
+        prog["length"]=0
+        prog["entry"]=0
+        prog["name"]=label[0]
+        return
+    try:
+        count=int(operand[0],16)
+    except ValueError:
+        w.report_errors(linenos[0],"bad START address")
+        prog["start"]=0
+        prog["length"]=0
+        prog["entry"]=0
+        prog["name"]=label[0]
+        return
     prog["start"]=count
 
     for i, inst in enumerate(instruction):
@@ -297,6 +329,8 @@ def one_pass():
         locctr.append(count)
 
         if label[i]!="" and inst!="START":
+            bad=define_label(label[i],count,line_no)
+        elif label[i]!="" and inst=="START":
             bad=define_label(label[i],count,line_no)
 
         if pre!="" and (inst in f1 or inst in f2 or inst in f5 or inst in directives):
@@ -341,7 +375,10 @@ def one_pass():
 
         elif inst=="RESW" or inst=="RESB":
             try:
-                size=int(opd)*(3 if inst=="RESW" else 1)
+                reserve=int(opd)
+                if reserve < 0:
+                    raise ValueError
+                size=reserve*(3 if inst=="RESW" else 1)
             except ValueError:
                 w.report_errors(line_no,"bad operand")
 
@@ -355,8 +392,12 @@ def one_pass():
         elif inst=="BYTE":
             try:
                 objcode,size=encode_byte(opd)
-            except (ValueError,IndexError):
-                w.report_errors(line_no,"bad operand")
+            except (ValueError,IndexError) as e:
+                w.report_errors(line_no,str(e) or "bad operand")
+                try:
+                    size=instruction_size(parse_line(line_no,stmts[i]))
+                except (ValueError,IndexError):
+                    size=0
 
         else:
             #size is unknown, so LOCCTR does not move
@@ -369,3 +410,11 @@ def one_pass():
         count+=size
         if inst=="END":
             break
+    else:
+        if littab:
+            size,_=place_pool(count,linenos[-1])
+            count+=size
+        prog["length"]=count-prog["start"]
+        prog["entry"]=prog.get("first_exec",prog["start"])
+        w.report_errors(linenos[-1],"missing END directive")
+        w.close_record()

@@ -37,7 +37,10 @@ def layout(lines):
         if line.opcode in ("LTORG", "END"):
             locctr, _ = lits.place_pool(locctr)
         else:
-            locctr += instruction_size(line)
+            try:
+                locctr += instruction_size(line)
+            except (ValueError, IndexError):
+                pass
     return addrs, symbols, lits
 
 
@@ -64,6 +67,8 @@ def format3_displacements(lines):
 def build(lines, moved):
     """Put the moved variables (in original order) right after START."""
     start = next((i for i, l in enumerate(lines) if l.opcode == "START"), -1)
+    if start < 0:
+        return list(lines)
     moved_lines = [lines[i] for i in sorted(moved)]
     rest = [l for i, l in enumerate(lines) if i not in moved]
     return rest[:start + 1] + moved_lines + rest[start + 1:]

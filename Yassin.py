@@ -13,6 +13,17 @@ trace = []              # lines of the trace file
 _final = {"entry": None}
 
 
+def reset_output_state():
+    global t_records, open_start, open_code, open_end, errors, trace, _final
+    t_records = []
+    open_start = None
+    open_code = ""
+    open_end = None
+    errors = []
+    trace = []
+    _final = {"entry": None}
+
+
 # ---------------- records ----------------
 def Hrecord(program_name, start_address, program_length):
     return f"H{SEP}{program_name.ljust(6)[:6]}{SEP}{start_address:06X}{SEP}{program_length:06X}"
@@ -170,15 +181,16 @@ def object_lines(prog):
     return ([Hrecord(prog.get("name", ""), prog.get("start", 0), prog.get("length", 0))]
             + t_records + [Erecord(_final["entry"] or 0)])
 
-def write_outputs(prog, obj_path, trace_path, rearrangement_report=()):
+def write_outputs(prog, obj_path, trace_path=None, rearrangement_report=()):
     with open(obj_path, "w") as f:
         f.write("\n".join(object_lines(prog)) + "\n")
-    with open(trace_path, "w") as f:
-        if rearrangement_report:
-            f.write("REARRANGEMENT REPORT:\n" + "\n".join(rearrangement_report) + "\n\n")
-        f.write("\n".join(trace) + "\n")
-        if errors:
-            f.write("ERRORS:\n" + "\n".join(errors) + "\n")
+    if trace_path is not None:
+        with open(trace_path, "w") as f:
+            if rearrangement_report:
+                f.write("REARRANGEMENT REPORT:\n" + "\n".join(rearrangement_report) + "\n\n")
+            f.write("\n".join(trace) + "\n")
+            if errors:
+                f.write("ERRORS:\n" + "\n".join(errors) + "\n")
 
 
 if __name__ == "__main__":

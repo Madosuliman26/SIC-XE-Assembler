@@ -28,9 +28,15 @@ def instruction_size(line):
     if op in ("START", "END", "LTORG"):
         return 0
     if op == "RESW":
-        return 3 * int(line.operand)
+        size = int(line.operand)
+        if size < 0:
+            raise ValueError("RESW size cannot be negative")
+        return 3 * size
     if op == "RESB":
-        return int(line.operand)
+        size = int(line.operand)
+        if size < 0:
+            raise ValueError("RESB size cannot be negative")
+        return size
     if op == "WORD":
         return 3
     if op == "BYTE":
